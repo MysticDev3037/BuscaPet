@@ -1,10 +1,31 @@
 const express = require('express');
 const path = require('path');
-const pool = require('./db');
+const { hashPassword, verifyPassword, sessionManager, loginLimiter, PREFIX } = require('./auth-session');
+function createApp(pool) {
 const app = express();
-const port = process.env.PORT || 3000;
+const sessions = sessionManager();
+if (process.env.RENDER === 'true') app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use('/api', (req,res,next) => {
+  res.set('Cache-Control','no-store');
+  const origin = req.get('origin');
+  if (!['GET','HEAD','OPTIONS'].includes(req.method) && origin) {
+    try { if (new URL(origin).host !== req.get('host')) return res.status(403).json({erro:'Origem não permitida.'}); }
+    catch { return res.status(403).json({erro:'Origem não permitida.'}); }
+  }
+  next();
+});
+function owner(req,res,next) {
+  if (String(req.params.id ?? req.params.usuario_id) !== req.userId) return res.status(403).json({erro:'Acesso não permitido.'});
+  next();
+}
+const validId = id => /^\d{1,15}$/.test(String(id)) && Number(id)>0 && Number.isSafeInteger(Number(id));
+const validText = (v,max,min=0) => typeof v==='string' && v.trim().length>=min && v.trim().length<=max;
+const validPhoto = v => v==null || v==='' || (typeof v==='string' && v.length<=2800000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v));
+const publicPet = p => Object.fromEntries(['id','nome','especie','raca','idade','cidade','regiao','bairro','recompensa','descricao','status','foto_url','contato','data_criacao','created_at'].filter(k=>Object.hasOwn(p,k)).map(k=>[k,p[k]]));
+const userColumns = 'id, nome, email, telefone, foto_perfil, cpf, data_nascimento';
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '4mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ================= VALIDAÇÕES =================
@@ -20,7 +41,7 @@ function validarSenha(senha) {
     /[@$!%*?&]/.test(senha),
   ];
   const cumpridas = regras.filter(Boolean).length;
-  if (cumpridas < 4) {
+  if (senha.length < 8 || senha.length > 128 || cumpridas < 4) {
     return {
       ok: false,
       erro: 'Senha fraca. Use 8+ caracteres e cumpra pelo menos 4 regras: maiúscula, minúscula, número e símbolo.',
@@ -51,9 +72,9 @@ function validarEmail(email) {
 app.get('/api/pets', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM pets ORDER BY id DESC');
-    res.json(result.rows);
+    res.json(result.rows.map(publicPet));
   } catch (err) {
-    console.error("ERRO AO BUSCAR PETS:", err);
+    console.error("ERRO AO BUSCAR PETS:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao buscar pets' });
   }
 });
@@ -61,22 +82,20 @@ app.get('/api/pets', async (req, res) => {
 app.get('/api/pets/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await pool.query(
-      `SELECT p.*, u.nome AS tutor_nome, u.telefone AS tutor_telefone 
-       FROM pets p LEFT JOIN usuarios u ON p.usuario_id = u.id WHERE p.id = $1`, 
-      [id]
-    );
+    if (!validId(id)) return res.status(400).json({erro:'Identificador inválido.'});
+    const result = await pool.query('SELECT * FROM pets WHERE id = $1', [id]);
     if (result.rows.length === 0) return res.status(404).json({ erro: 'Pet não encontrado' });
-    res.json(result.rows[0]);
+    res.json(publicPet(result.rows[0]));
   } catch (err) {
-    console.error("ERRO AO BUSCAR PET:", err);
+    console.error("ERRO AO BUSCAR PET:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao buscar pet' });
   }
 });
 
-app.post('/api/pets', async (req, res) => {
+app.post('/api/pets', sessions.require, async (req, res) => {
   try {
-    const { nome, especie, raca, idade, cidade, regiao, bairro, recompensa, descricao, status, usuario_id, foto_url, contato } = req.body;
+    const { nome, especie, raca, idade, cidade, regiao, bairro, recompensa, descricao, status, foto_url, contato } = req.body || {};
+    const usuario_id = req.userId;
 
     // Validação no back
     if (!validarNomePet(nome)) {
@@ -88,23 +107,22 @@ app.post('/api/pets', async (req, res) => {
     if (!['perdido', 'encontrado'].includes(status)) {
       return res.status(400).json({ erro: 'Status inválido.' });
     }
-    if (!descricao || String(descricao).trim().length < 10) {
+    if (!validText(descricao,3000,10)) {
       return res.status(400).json({ erro: 'A descrição deve ter pelo menos 10 caracteres.' });
     }
     if (contato && !validarTelefone(contato)) {
       return res.status(400).json({ erro: 'Telefone de contato inválido.' });
     }
-    if (!usuario_id) {
-      return res.status(400).json({ erro: 'Usuário não identificado. Faça login de novo.' });
-    }
+    if (!validText(cidade,100,2) || !validText(regiao,100,2) || (raca && !validText(raca,100)) || (bairro && !validText(bairro,100)) || !validPhoto(foto_url)) return res.status(400).json({erro:'Confira região, cidade, raça e foto.'});
 
     // Converte campos numéricos vazios
     const idadeNumerica = idade === '' || idade === null || idade === undefined
       ? null
-      : parseInt(idade, 10);
+      : Number(idade);
     const recompensaNumerica = recompensa === '' || recompensa === null || recompensa === undefined
       ? 0
-      : parseFloat(recompensa);
+      : Number(recompensa);
+    if ((idadeNumerica !== null && (!Number.isInteger(idadeNumerica) || idadeNumerica < 0 || idadeNumerica > 99)) || !Number.isFinite(recompensaNumerica) || recompensaNumerica < 0 || recompensaNumerica > 1000000) return res.status(400).json({erro:'Idade ou recompensa inválida.'});
 
     // Confere se o usuário existe (evita erro de foreign key)
     const userCheck = await pool.query('SELECT id FROM usuarios WHERE id = $1', [usuario_id]);
@@ -119,20 +137,29 @@ app.post('/api/pets', async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error("ERRO AO CADASTRAR PET:", err);
+    console.error("ERRO AO CADASTRAR PET:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao cadastrar pet. Tente novamente.' });
   }
 });
 
-app.delete('/api/pets/:id', async (req, res) => {
+app.delete('/api/pets/:id', sessions.require, async (req, res) => {
   try {
     const { id } = req.params;
-    await pool.query('DELETE FROM pets WHERE id = $1', [id]);
+    if (!validId(id)) return res.status(400).json({erro:'Identificador inválido.'});
+    const deleted = await pool.query('DELETE FROM pets WHERE id = $1 AND usuario_id = $2 RETURNING id', [id,req.userId]);
+    if (!deleted.rows.length) return res.status(404).json({erro:'Alerta não encontrado na sua conta.'});
     res.json({ mensagem: 'Pet excluído com sucesso' });
   } catch (err) {
-    console.error("ERRO AO EXCLUIR PET:", err);
+    console.error("ERRO AO EXCLUIR PET:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao excluir pet' });
   }
+});
+
+app.get('/api/me/pets', sessions.require, async (req,res) => {
+  try {
+    const result = await pool.query('SELECT * FROM pets WHERE usuario_id = $1 ORDER BY id DESC',[req.userId]);
+    res.json(result.rows.map(publicPet));
+  } catch { res.status(500).json({erro:'Não foi possível carregar seus alertas.'}); }
 });
 
 // ================= USUÁRIOS =================
@@ -141,10 +168,10 @@ app.post('/api/cadastro', async (req, res) => {
     const { 
       nome, email, senha, cpf, data_nascimento, telefone, foto_perfil,
       cep, rua, numero, complemento, bairro, cidade, estado 
-    } = req.body;
+    } = req.body || {};
 
     // Validação no back
-    if (!nome || String(nome).trim().split(' ').length < 2) {
+    if (!validText(nome,120,3) || nome.trim().split(/\s+/).length < 2) {
       return res.status(400).json({ erro: 'Informe seu nome completo (nome e sobrenome).' });
     }
     if (!validarEmail(email)) {
@@ -162,25 +189,26 @@ app.post('/api/cadastro', async (req, res) => {
     if (!/^\d{5}-?\d{3}$/.test(cep || '')) {
       return res.status(400).json({ erro: 'CEP inválido.' });
     }
-    if (!rua || !numero || !bairro || !cidade || !estado || String(estado).length !== 2) {
+    if (!validText(rua,200,1) || !validText(String(numero ?? ''),30,1) || !validText(bairro,100,1) || !validText(cidade,100,1) || !/^[A-Za-z]{2}$/.test(estado || '') || !validPhoto(foto_perfil) || (complemento && !validText(complemento,200))) {
       return res.status(400).json({ erro: 'Preencha todos os campos obrigatórios do endereço.' });
     }
 
+    const senhaHash = await hashPassword(senha);
     const result = await pool.query(
       `INSERT INTO usuarios 
        (nome, email, senha, cpf, data_nascimento, telefone, foto_perfil, cep, rua, numero, complemento, bairro, cidade, estado) 
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) 
        RETURNING id, nome, email, foto_perfil`,
-      [nome, email.toLowerCase(), senha, cpf, data_nascimento, telefone, foto_perfil, cep, rua, numero, complemento, bairro, cidade, String(estado).toUpperCase()]
+      [nome.trim(), email.toLowerCase(), senhaHash, cpf, data_nascimento, telefone, foto_perfil, cep, rua, numero, complemento, bairro, cidade, String(estado).toUpperCase()]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error("ERRO NO CADASTRO:", err);
+    console.error("ERRO NO CADASTRO:", err.code || err.name);
     if (err.code === '23505') {
-      if (err.detail.includes('cpf')) {
+      if (String(err.detail || '').includes('cpf')) {
         return res.status(400).json({ erro: 'Este CPF já está cadastrado no sistema.' });
       }
-      if (err.detail.includes('email')) {
+      if (String(err.detail || '').includes('email')) {
         return res.status(400).json({ erro: 'Este e-mail já está cadastrado.' });
       }
       return res.status(400).json({ erro: 'Dados duplicados. Verifique e tente novamente.' });
@@ -189,47 +217,60 @@ app.post('/api/cadastro', async (req, res) => {
   }
 });
 
-app.get('/api/usuarios/:id', async (req, res) => {
+app.get('/api/usuarios/:id', sessions.require, owner, async (req, res) => {
   try {
     const { id } = req.params;
     const result = await pool.query(
-      'SELECT id, nome, email, telefone, foto_perfil FROM usuarios WHERE id = $1',
+      'SELECT ' + userColumns + ' FROM usuarios WHERE id = $1',
       [id]
     );
     if (result.rows.length === 0) return res.status(404).json({ erro: 'Usuário não encontrado' });
     res.json(result.rows[0]);
   } catch (err) {
-    console.error("ERRO AO BUSCAR USUÁRIO:", err);
+    console.error("ERRO AO BUSCAR USUÁRIO:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao buscar usuário' });
   }
 });
 
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', loginLimiter(), async (req,res) => {
   try {
-    const { email, senha } = req.body;
-    if (!validarEmail(email) || !senha) {
-      return res.status(400).json({ erro: 'Informe e-mail e senha válidos.' });
+    const { email, senha } = req.body || {};
+    if (!validarEmail(email) || typeof senha !== 'string' || !senha || senha.length > 128) return res.status(400).json({erro:'Informe e-mail e senha válidos.'});
+    const result = await pool.query('SELECT ' + userColumns + ', senha FROM usuarios WHERE email = $1',[email.toLowerCase()]);
+    const row = result.rows[0];
+    if (!row || !(await verifyPassword(senha,row.senha))) return res.status(401).json({erro:'E-mail ou senha incorretos'});
+    if (!row.senha.startsWith(PREFIX)) {
+      try { await pool.query('UPDATE usuarios SET senha = $1 WHERE id = $2 AND senha = $3',[await hashPassword(senha),row.id,row.senha]); }
+      catch (err) {
+        if (err.code !== '22001') throw err;
+        console.error('Coluna usuarios.senha precisa aceitar pelo menos 59 caracteres.');
+      }
     }
-    const result = await pool.query(
-      'SELECT id, nome, email, telefone, foto_perfil FROM usuarios WHERE email = $1 AND senha = $2',
-      [email.toLowerCase(), senha]
-    );
-    if (result.rows.length === 0) return res.status(401).json({ erro: 'E-mail ou senha incorretos' });
-    res.json(result.rows[0]);
+    const {senha: ignored,...user} = row;
+    sessions.start(req,res,user.id);
+    res.json(user);
   } catch (err) {
-    console.error("ERRO NO LOGIN:", err);
-    res.status(500).json({ erro: 'Erro no servidor' });
+    console.error('ERRO NO LOGIN:',err.code || err.name);
+    res.status(500).json({erro:'Erro no servidor'});
   }
 });
+app.get('/api/sessao', sessions.require, async (req,res) => {
+  try {
+    const result = await pool.query('SELECT ' + userColumns + ' FROM usuarios WHERE id = $1',[req.userId]);
+    if (!result.rows.length) { sessions.end(req,res); return res.status(401).json({erro:'Entre novamente.'}); }
+    res.json(result.rows[0]);
+  } catch { res.status(500).json({erro:'Não foi possível verificar a sessão.'}); }
+});
+app.post('/api/logout',(req,res) => { sessions.end(req,res); res.json({mensagem:'Sessão encerrada.'}); });
 
-app.put('/api/usuarios/:id', async (req, res) => {
+app.put('/api/usuarios/:id', sessions.require, owner, async (req, res) => {
   try {
     const { id } = req.params;
-    const { nome, telefone, foto_perfil } = req.body;
-    if (!nome || String(nome).trim().split(' ').length < 2) {
+    const { nome, telefone, foto_perfil } = req.body || {};
+    if (!validText(nome,120,3) || nome.trim().split(/\s+/).length < 2) {
       return res.status(400).json({ erro: 'Informe nome completo.' });
     }
-    if (telefone && !validarTelefone(telefone)) {
+    if (!validPhoto(foto_perfil) || (telefone && !validarTelefone(telefone))) {
       return res.status(400).json({ erro: 'Telefone inválido.' });
     }
     const result = await pool.query(
@@ -239,41 +280,44 @@ app.put('/api/usuarios/:id', async (req, res) => {
     if (result.rows.length === 0) return res.status(404).json({ erro: 'Usuário não encontrado' });
     res.json(result.rows[0]);
   } catch (err) {
-    console.error("ERRO AO ATUALIZAR USUÁRIO:", err);
+    console.error("ERRO AO ATUALIZAR USUÁRIO:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao atualizar usuário' });
   }
 });
 
-app.delete('/api/usuarios/:id', async (req, res) => {
+app.delete('/api/usuarios/:id', sessions.require, owner, async (req, res) => {
   try {
     const { id } = req.params;
     const result = await pool.query('DELETE FROM usuarios WHERE id = $1 RETURNING id', [id]);
     if (result.rows.length === 0) {
       return res.status(404).json({ erro: 'Usuário não encontrado.' });
     }
-    res.json({ mensagem: 'Conta e anúncios desativados com sucesso.' });
+    sessions.revoke(id);
+    sessions.end(req,res);
+    res.json({ mensagem: 'Conta excluída com sucesso.' });
   } catch (err) {
-    console.error("ERRO AO DELETAR USUÁRIO:", err);
-    res.status(500).json({ erro: 'Erro ao desativar conta.' });
+    console.error("ERRO AO DELETAR USUÁRIO:", err.code || err.name);
+    res.status(err.code==='23503'?409:500).json({erro:err.code==='23503'?'Remova seus registros vinculados antes de excluir a conta.':'Erro ao desativar conta.'});
   }
 });
 
 // ================= FAVORITOS =================
-app.get('/api/favoritos/:usuario_id', async (req, res) => {
+app.get('/api/favoritos/:usuario_id', sessions.require, owner, async (req, res) => {
   try {
     const { usuario_id } = req.params;
     const result = await pool.query('SELECT pet_id FROM favoritos WHERE usuario_id = $1', [usuario_id]);
     res.json(result.rows.map(r => r.pet_id));
   } catch (err) {
-    console.error("ERRO AO BUSCAR FAVORITOS:", err);
+    console.error("ERRO AO BUSCAR FAVORITOS:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao buscar favoritos' });
   }
 });
 
-app.post('/api/favoritos', async (req, res) => {
+app.post('/api/favoritos', sessions.require, async (req, res) => {
   try {
-    const { usuario_id, pet_id } = req.body;
-    if (!usuario_id || !pet_id) {
+    const { pet_id } = req.body || {};
+    const usuario_id = req.userId;
+    if (!validId(pet_id)) {
       return res.status(400).json({ erro: 'Dados incompletos.' });
     }
     const existe = await pool.query('SELECT id FROM favoritos WHERE usuario_id = $1 AND pet_id = $2', [usuario_id, pet_id]);
@@ -285,16 +329,17 @@ app.post('/api/favoritos', async (req, res) => {
       return res.json({ acao: 'adicionado' });
     }
   } catch (err) {
-    console.error("ERRO AO FAVORITAR:", err);
+    console.error("ERRO AO FAVORITAR:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao favoritar' });
   }
 });
 
 // ================= DENÚNCIAS =================
-app.post('/api/denuncias', async (req, res) => {
+app.post('/api/denuncias', sessions.require, async (req, res) => {
   try {
-    const { pet_id, usuario_id, motivo, descricao } = req.body;
-    if (!pet_id || !usuario_id || !motivo) {
+    const { pet_id, motivo, descricao } = req.body || {};
+    const usuario_id = req.userId;
+    if (!validId(pet_id) || !validText(motivo,100,1) || (descricao && !validText(descricao,2000))) {
       return res.status(400).json({ erro: 'Dados incompletos para a denúncia.' });
     }
     const result = await pool.query(
@@ -304,12 +349,20 @@ app.post('/api/denuncias', async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error("ERRO AO DENUNCIAR:", err);
+    console.error("ERRO AO DENUNCIAR:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao registrar denúncia.' });
   }
 });
 
-// ================= INICIAR =================
-app.listen(port, () => {
-  console.log(`Servidor BuscaPet rodando em http://localhost:${port}`);
+app.use((err,req,res,next) => {
+  if (res.headersSent) return next(err);
+  res.status(err.type==='entity.too.large'?413:err.status===400?400:500).json({erro:'Não foi possível processar os dados.'});
 });
+return app;
+}
+if (require.main === module) {
+  require('dotenv').config({quiet:true});
+  const port = process.env.PORT || 3000;
+  createApp(require('./db')).listen(port,()=>console.log('Servidor BuscaPet na porta '+port));
+}
+module.exports = {createApp};
