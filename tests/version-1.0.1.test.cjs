@@ -42,6 +42,7 @@ test('API: autenticação, propriedade, privacidade, validação e logout', asyn
   }};
   const app = createApp(pool);
   const server = app.listen(0,'127.0.0.1');
+  await require('node:events').once(server,'listening');
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const base = 'http://127.0.0.1:'+server.address().port;
   let cookie = '';
