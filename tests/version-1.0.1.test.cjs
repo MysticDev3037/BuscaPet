@@ -28,8 +28,8 @@ test('API: autenticação, propriedade, privacidade, validação e logout', asyn
     if (sql.startsWith('UPDATE usuarios SET senha')) { user.senha=params[0]; return {rows:[]}; }
     if (sql.includes('FROM usuarios WHERE id')) {const {senha,...safe}=user; return {rows: String(params[0])==='1'?[safe]:[]};}
     if (sql.startsWith('INSERT INTO usuarios')) return {rows:[{id:3,nome:params[0],email:params[1]}]};
-    if (sql.includes('FROM pets WHERE usuario_id')) return {rows:[own]};
-    if (sql.includes('FROM pets WHERE id')) return {rows:[pet]};
+    if (sql.startsWith('SELECT * FROM pets WHERE usuario_id')) return {rows:[own]};
+    if (sql.startsWith('SELECT * FROM pets WHERE id')) return {rows:[pet]};
     if (sql.startsWith('SELECT * FROM pets')) return {rows:[pet,own]};
     if (sql.startsWith('INSERT INTO pets')) return {rows:[{...own,nome:params[0],usuario_id:params[10]}]};
     if (sql.startsWith('DELETE FROM pets')) return {rows:String(params[0])==='1'&&params[1]==='1'?[{id:1}]:[]};
