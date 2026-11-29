@@ -46,7 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
   headerLinks.className = 'header-links';
   headerLinks.innerHTML = `
     <a href="servicos.html" class="${paginaAtual === 'servicos.html' ? 'active' : ''}">Rede de apoio</a>
-    <span class="mode-pill">Tutor de pet</span>
+    <span class="mode-pill">Comunidade</span>
   `;
 
   // 3. Injeta no header (nav + links)

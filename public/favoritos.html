@@ -32,20 +32,22 @@
     </div>
   </main>
 
+  <script src="client-utils.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
-      const usuarioString = localStorage.getItem('usuarioLogado');
+      const {escapeHTML: esc,imageURL,dateLabel} = BPClient;
+      const usuario = await BPClient.session().catch(() => null);
       const lista = document.getElementById('lista-favoritos');
 
-      if (!usuarioString) {
+      if (!usuario) {
         lista.innerHTML = '<p style="grid-column:1/-1; padding:20px;">Faça login para ver seus favoritos.</p>';
         return;
       }
 
-      const usuario = JSON.parse(usuarioString);
 
       try {
         const resFav = await fetch(`/api/favoritos/${usuario.id}`);
+        if (!resFav.ok) throw Error('Sessão indisponível.');
         const idsFavoritos = await resFav.json();
 
         if (idsFavoritos.length === 0) {
@@ -54,15 +56,17 @@
         }
 
         const resPets = await fetch('/api/pets');
+        if (!resPets.ok) throw Error('Alertas indisponíveis.');
         const todosPets = await resPets.json();
-        const petsFavoritos = todosPets.filter(p => idsFavoritos.includes(p.id));
+        const petsFavoritos = todosPets.filter(p => idsFavoritos.some(id => String(id) === String(p.id)));
 
         lista.innerHTML = '';
+        if (!petsFavoritos.length) { lista.textContent = 'Nenhum dos favoritos está disponível.'; return; }
 
         petsFavoritos.forEach(pet => {
           const emoji = pet.especie === 'gato' ? '🐈' : (pet.especie === 'cão' ? '🐶' : '🐾');
-          const fotoHtml = pet.foto_url
-            ? `<img src="${pet.foto_url}" style="width:100%; height:100%; object-fit:cover;">`
+          const fotoHtml = imageURL(pet.foto_url)
+            ? `<img src="${esc(imageURL(pet.foto_url))}" style="width:100%; height:100%; object-fit:cover;">`
             : emoji;
           const recompensa = pet.recompensa > 0 ? `R$ ${Number(pet.recompensa).toFixed(2).replace('.', ',')}` : 'Sem recompensa';
 
@@ -72,12 +76,12 @@
             <div class="photo">${fotoHtml}</div>
             <div class="pet-body">
               <div class="card-tags"><span class="tag ${pet.status === 'encontrado' ? 'found' : ''}">${pet.status === 'encontrado' ? 'Pet encontrado' : 'Pet perdido'}</span></div>
-              <h3>${pet.nome}</h3>
-              <p class="pet-description">${pet.raca || pet.especie}</p>
-              <p class="pet-location">📍 ${pet.regiao}, Campo Grande - MS</p>
-              <div class="card-bottom"><span>Hoje</span><strong>${recompensa}</strong></div>
+              <h3>${esc(pet.nome)}</h3>
+              <p class="pet-description">${esc(pet.raca || pet.especie)}</p>
+              <p class="pet-location">📍 ${esc(pet.regiao || 'Região não informada')}, ${esc(pet.cidade || 'Cidade não informada')}</p>
+              <div class="card-bottom"><span>${esc(dateLabel(pet.data_criacao || pet.created_at))}</span><strong>${recompensa}</strong></div>
             </div>
-            <a class="card-link" href="detalhe.html?id=${pet.id}"></a>
+            <a class="card-link" href="detalhe.html?id=${encodeURIComponent(pet.id)}"></a>
           `;
           lista.appendChild(card);
         });

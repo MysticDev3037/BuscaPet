@@ -140,6 +140,7 @@
     </div>
   </main>
 
+  <script src="client-utils.js"></script>
   <script>
     let fotoBase64 = "";
 
@@ -151,7 +152,7 @@
         document.body.appendChild(toast);
       }
       toast.className = `toast-container show ${tipo === 'erro' ? 'error' : ''}`;
-      toast.innerHTML = `<span>${tipo === 'erro' ? '⚠️' : '✅'}</span> ${mensagem}`;
+      BPClient.toastContent(toast, mensagem, tipo === 'erro');
       setTimeout(() => toast.classList.remove('show'), 3500);
     }
 
