@@ -135,7 +135,7 @@ app.post('/api/pets', sessions.require, async (req, res) => {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [nome.trim(), especie, raca, idadeNumerica, cidade, regiao, bairro, recompensaNumerica, descricao, status, usuario_id, foto_url, contato]
     );
-    res.status(201).json(result.rows[0]);
+    res.status(201).json(publicPet(result.rows[0]));
   } catch (err) {
     console.error("ERRO AO CADASTRAR PET:", err.code || err.name);
     res.status(500).json({ erro: 'Erro ao cadastrar pet. Tente novamente.' });
@@ -163,7 +163,7 @@ app.get('/api/me/pets', sessions.require, async (req,res) => {
 });
 
 // ================= USUÁRIOS =================
-app.post('/api/cadastro', async (req, res) => {
+app.post('/api/cadastro', loginLimiter(), async (req, res) => {
   try {
     const { 
       nome, email, senha, cpf, data_nascimento, telefone, foto_perfil,
@@ -193,6 +193,10 @@ app.post('/api/cadastro', async (req, res) => {
       return res.status(400).json({ erro: 'Preencha todos os campos obrigatórios do endereço.' });
     }
 
+    if (data_nascimento) {
+      const date = new Date(data_nascimento + 'T00:00:00Z');
+      if (typeof data_nascimento !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data_nascimento) || Number.isNaN(date.getTime()) || date.toISOString().slice(0,10) !== data_nascimento || date > new Date()) return res.status(400).json({erro:'Data de nascimento inválida.'});
+    }
     const senhaHash = await hashPassword(senha);
     const result = await pool.query(
       `INSERT INTO usuarios 
@@ -213,7 +217,7 @@ app.post('/api/cadastro', async (req, res) => {
       }
       return res.status(400).json({ erro: 'Dados duplicados. Verifique e tente novamente.' });
     }
-    res.status(500).json({ erro: 'Erro interno ao cadastrar.' });
+    res.status(500).json({ erro: err.code === '22001' ? 'Um campo excede o limite do banco. Entre em contato com o suporte.' : 'Erro interno ao cadastrar.' });
   }
 });
 
@@ -271,7 +275,7 @@ app.put('/api/usuarios/:id', sessions.require, owner, async (req, res) => {
       return res.status(400).json({ erro: 'Informe nome completo.' });
     }
     if (!validPhoto(foto_perfil) || (telefone && !validarTelefone(telefone))) {
-      return res.status(400).json({ erro: 'Telefone inválido.' });
+      return res.status(400).json({ erro: 'Confira o telefone e o formato da foto.' });
     }
     const result = await pool.query(
       'UPDATE usuarios SET nome = $1, telefone = $2, foto_perfil = $3 WHERE id = $4 RETURNING id, nome, email, telefone, foto_perfil',
