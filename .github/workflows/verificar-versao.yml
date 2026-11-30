@@ -1,0 +1,40 @@
+name: Verificação da versão BuscaPet
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: buscapet
+          POSTGRES_PASSWORD: ci-only-buscapet
+          POSTGRES_DB: buscapet_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U buscapet -d buscapet_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run test:postgres
+        env:
+          DATABASE_URL: postgresql://buscapet:ci-only-buscapet@127.0.0.1:5432/buscapet_ci
+          BUSCAPET_INIT_DATABASE_NAME: buscapet_ci
+          DB_SSL_MODE: disable

@@ -350,6 +350,7 @@
     </div>
   </main>
 
+  <script src="client-utils.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
 
@@ -362,14 +363,16 @@
           document.body.appendChild(toast);
         }
         toast.className = `toast-container show ${tipo === 'erro' ? 'error' : ''}`;
-        toast.innerHTML = `<span>${tipo === 'erro' ? '⚠️' : '✅'}</span> ${mensagem}`;
+        BPClient.toastContent(toast, mensagem, tipo === 'erro');
         setTimeout(() => { toast.classList.remove('show'); }, 3500);
       }
 
       // --- VERIFICAÇÃO DE LOGIN ---
-      const usuarioString = localStorage.getItem('usuarioLogado');
+      const {escapeHTML: esc, imageURL, api} = BPClient;
+      let usuario;
+      try { usuario = await BPClient.session(); } catch (err) { mostrarToast(err.message, 'erro'); return; }
 
-      if (!usuarioString) {
+      if (!usuario) {
         mostrarToast('Você precisa fazer login para acessar esta página.', 'erro');
         setTimeout(() => window.location.href = 'login.html', 2000);
         return;
@@ -377,15 +380,14 @@
 
       document.querySelector('.app-shell').classList.add('pronto');
 
-      let usuario = JSON.parse(usuarioString);
       let novaFotoBase64 = "";
 
       document.getElementById('nome-usuario').textContent = usuario.nome;
       document.getElementById('titulo-boas-vindas').textContent = `Olá, ${usuario.nome}`;
 
       const avatarTop = document.getElementById('avatar-usuario');
-      if (usuario.foto_perfil) {
-        avatarTop.innerHTML = `<img src="${usuario.foto_perfil}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">`;
+      if (imageURL(usuario.foto_perfil)) {
+        avatarTop.innerHTML = `<img src="${esc(imageURL(usuario.foto_perfil))}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">`;
       } else {
         avatarTop.textContent = usuario.nome.charAt(0).toUpperCase();
       }
@@ -400,11 +402,12 @@
       if (usuario.data_nascimento) document.getElementById('conta-nascimento').textContent = usuario.data_nascimento;
 
       const fotoPreview = document.getElementById('perfil-foto-preview');
-      if (usuario.foto_perfil) fotoPreview.src = usuario.foto_perfil;
+      if (usuario.foto_perfil) fotoPreview.src = imageURL(usuario.foto_perfil);
 
       document.getElementById('perfil-foto-input').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
+        if (file.size > 2 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) { mostrarToast('Use JPG, PNG ou WebP de até 2 MB.', 'erro'); e.target.value=''; return; }
         const reader = new FileReader();
         reader.onload = (event) => {
           novaFotoBase64 = event.target.result;
@@ -449,13 +452,13 @@
             usuario.nome = dadosAtualizados.nome;
             usuario.telefone = dadosAtualizados.telefone;
             usuario.foto_perfil = dadosAtualizados.foto_perfil;
-            localStorage.setItem('usuarioLogado', JSON.stringify(usuario));
+            
             mostrarToast('Perfil atualizado!');
             setTimeout(() => window.location.reload(), 1500);
           } else {
             mostrarToast('Erro ao atualizar perfil.', 'erro');
           }
-        } catch (error) { console.error(error); }
+        } catch (error) { mostrarToast(error.message || 'Erro de conexão.', 'erro'); }
       });
 
       document.getElementById('btn-desativar-conta').addEventListener('click', async () => {
@@ -471,20 +474,18 @@
             localStorage.removeItem('usuarioLogado');
             setTimeout(() => window.location.href = 'index.html', 1500);
           } else {
-            mostrarToast('Erro ao desativar.', 'erro');
+            mostrarToast((await response.json().catch(()=>({}))).erro || 'Erro ao desativar.', 'erro');
           }
-        } catch (error) { console.error(error); }
+        } catch (error) { mostrarToast(error.message || 'Erro de conexão.', 'erro'); }
       });
 
-      document.getElementById('btn-sair').addEventListener('click', () => {
-        localStorage.removeItem('usuarioLogado');
-        window.location.href = 'index.html';
+      document.getElementById('btn-sair').addEventListener('click', async () => {
+        try { await api('/api/logout', {method:'POST'}); window.location.href = 'index.html'; }
+        catch(err) { mostrarToast(err.message, 'erro'); }
       });
 
       try {
-        const response = await fetch('/api/pets');
-        const pets = await response.json();
-        const meusPets = pets.filter(p => p.usuario_id === usuario.id);
+        const meusPets = await api('/api/me/pets');
 
         document.getElementById('stat-alertas').textContent = meusPets.length;
         document.getElementById('stat-meus-alertas').textContent = meusPets.length;
@@ -497,7 +498,7 @@
           meusPets.forEach(pet => {
             if (pet.foto_url) {
               const img = document.createElement('img');
-              img.src = pet.foto_url;
+              img.src = imageURL(pet.foto_url);
               img.style.width = '100%'; img.style.aspectRatio = '1';
               img.style.objectFit = 'cover'; img.style.borderRadius = '8px';
               img.style.border = '2px solid var(--line)';
@@ -515,7 +516,7 @@
         const petsHistorico = meusPets.filter(p => p.status === 'reencontrado');
 
         const criarCard = (pet, container) => {
-          const fotoHtml = pet.foto_url ? `<img src="${pet.foto_url}" style="width:100%; height:100%; object-fit:cover;">` : (pet.especie === 'gato' ? '🐈' : '🐶');
+          const fotoHtml = imageURL(pet.foto_url) ? `<img src="${esc(imageURL(pet.foto_url))}" style="width:100%; height:100%; object-fit:cover;">` : (pet.especie === 'gato' ? '🐈' : '🐶');
           const card = document.createElement('article');
           card.className = 'pet';
           card.style.position = 'relative';
@@ -523,17 +524,17 @@
           card.innerHTML = `
             <div class="photo">${fotoHtml}</div>
             <div class="pet-body">
-              <h3>${pet.nome}</h3>
-              <p class="pet-description">${pet.raca || pet.especie}</p>
-              <p class="pet-location">📍 ${pet.regiao}</p>
+              <h3>${esc(pet.nome)}</h3>
+              <p class="pet-description">${esc(pet.raca || pet.especie)}</p>
+              <p class="pet-location">📍 ${esc(pet.regiao)}</p>
             </div>
             <button class="btn small danger btn-excluir" style="position: absolute; bottom: 15px; left: 15px; right: 15px; z-index: 9999;">Excluir</button>
           `;
           card.querySelector('.btn-excluir').addEventListener('click', async (e) => {
             e.preventDefault(); e.stopPropagation();
             if (!confirm('Excluir alerta?')) return;
-            await fetch(`/api/pets/${pet.id}`, { method: 'DELETE' });
-            window.location.reload();
+            try { await api('/api/pets/' + encodeURIComponent(pet.id), {method:'DELETE'}); window.location.reload(); }
+            catch(err) { mostrarToast(err.message, 'erro'); }
           });
           container.appendChild(card);
         };
@@ -550,7 +551,7 @@
           petsHistorico.forEach(pet => criarCard(pet, listaHistorico));
         }
 
-      } catch (error) { console.error(error); }
+      } catch (error) { mostrarToast(error.message || 'Erro de conexão.', 'erro'); }
     });
   </script>
 

@@ -131,11 +131,13 @@
 
       <div class="map-container">
         <div id="mapa"></div>
+        <p id="map-status" role="status" style="padding: 6px 12px; font-size: 13px;">Consultando regiões...</p>
         <div id="loading" class="loading-overlay" style="display: none;">Buscando localizações...</div>
       </div>
     </div>
   </main>
 
+  <script src="client-utils.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
@@ -151,21 +153,32 @@
       let filtroAtivo = 'todos';
       let regiaoAtiva = 'todos';
       let ordemAtiva = 'recente';
+      let generation = 0;
+      const {escapeHTML: esc,imageURL,fillRegions,api} = BPClient;
+      const cache = new Map();
+      let queue = Promise.resolve();
 
-      async function buscarCoordenadas(endereco) {
-        try {
-          const query = encodeURIComponent(`${endereco}, Campo Grande, MS, Brasil`);
-          const url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}&limit=1`;
-          const response = await fetch(url, { headers: { 'User-Agent': 'BuscaPet-Faculdade/1.0' } });
-          const data = await response.json();
-          if (data && data.length > 0) {
-            return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
-          }
-        } catch (error) { console.error("Erro na geolocalização:", error); }
-        return [-20.4697, -54.6201];
+      function buscarCoordenadas(endereco) {
+        if (!endereco.trim()) return Promise.resolve(null);
+        if (cache.has(endereco)) return cache.get(endereco);
+        const pending = queue.then(async () => {
+          try {
+            const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(endereco + ', Brasil');
+            const data = await api(url, {signal:AbortSignal.timeout(8000)});
+            if (data.length) {
+              const point = [Number(data[0].lat),Number(data[0].lon)];
+              if (point.every(Number.isFinite)) return point;
+            }
+          } catch {}
+          return null;
+        });
+        cache.set(endereco,pending);
+        queue = pending.then(()=>new Promise(resolve=>setTimeout(resolve,1100)));
+        return pending;
       }
 
       async function renderizarMapa() {
+        const current = ++generation;
         marcadores.forEach(m => mapa.removeLayer(m));
         marcadores = [];
         document.getElementById('loading').style.display = 'flex';
@@ -182,12 +195,16 @@
           return 0;
         });
 
-        for (const pet of petsFiltrados) {
+        let unavailable = 0;
+        for (const pet of petsFiltrados.slice(0, 30)) {
+          if (current !== generation) return;
           const enderecoBusca = `${pet.bairro || ''} ${pet.regiao || ''} ${pet.cidade || ''}`.trim();
           const posicao = await buscarCoordenadas(enderecoBusca);
+          if (current !== generation) return;
+          if (!posicao) { unavailable++; continue; }
 
-          let iconeHtml = pet.foto_url
-            ? `<img src="${pet.foto_url}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">`
+          let iconeHtml = imageURL(pet.foto_url)
+            ? `<img src="${esc(imageURL(pet.foto_url))}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">`
             : `<div style="font-size: 20px; display: flex; align-items: center; justify-content: center; height: 100%;">${pet.especie === 'gato' ? '🐈' : (pet.especie === 'cão' ? '🐶' : '🐾')}</div>`;
 
           const customIcon = L.divIcon({
@@ -202,12 +219,12 @@
           const popupHtml = `
             <div style="text-align: center; min-width: 150px;">
               <div style="width: 80px; height: 80px; border-radius: 50%; overflow: hidden; margin: 0 auto 10px auto; border: 3px solid ${pet.status === 'encontrado' ? '#18735c' : 'var(--p)'};">
-                ${pet.foto_url ? `<img src="${pet.foto_url}" style="width: 100%; height: 100%; object-fit: cover;">` : `<div style="background: #eee; font-size: 40px; display: flex; align-items: center; justify-content: center; height: 100%;">${pet.especie === 'gato' ? '🐈' : '🐶'}</div>`}
+                ${imageURL(pet.foto_url) ? `<img src="${esc(imageURL(pet.foto_url))}" style="width: 100%; height: 100%; object-fit: cover;">` : `<div style="background: #eee; font-size: 40px; display: flex; align-items: center; justify-content: center; height: 100%;">${pet.especie === 'gato' ? '🐈' : '🐶'}</div>`}
               </div>
-              <b style="font-size: 16px; display: block;">${pet.nome}</b>
-              <span style="font-size: 12px; color: #666;">${pet.raca || pet.especie}</span><br>
-              <span style="font-size: 12px; color: ${pet.status === 'encontrado' ? '#18735c' : 'var(--p)'}; font-weight: bold;">${pet.status.toUpperCase()}</span><br>
-              <a href="detalhe.html?id=${pet.id}" style="display: inline-block; margin-top: 8px; color: var(--p); font-weight: bold; font-size: 12px; text-decoration: none;">Ver detalhes ↗</a>
+              <b style="font-size: 16px; display: block;">${esc(pet.nome)}</b>
+              <span style="font-size: 12px; color: #666;">${esc(pet.raca || pet.especie)}</span><br>
+              <span style="font-size: 12px; color: ${pet.status === 'encontrado' ? '#18735c' : 'var(--p)'}; font-weight: bold;">${esc(String(pet.status).toUpperCase())}</span><br>
+              <a href="detalhe.html?id=${encodeURIComponent(pet.id)}" style="display: inline-block; margin-top: 8px; color: var(--p); font-weight: bold; font-size: 12px; text-decoration: none;">Ver detalhes ↗</a>
             </div>
           `;
           marcador.bindPopup(popupHtml);
@@ -223,14 +240,15 @@
           marcadores.push(marcador, circle);
         }
         document.getElementById('loading').style.display = 'none';
+        document.getElementById('map-status').textContent = (unavailable ? unavailable + ' alerta(s) sem localização confirmada. ' : '') + (petsFiltrados.length > 30 ? 'Mostrando até 30 alertas; refine os filtros.' : 'Regiões aproximadas dos alertas.');
       }
 
       try {
-        const response = await fetch('/api/pets');
-        todosOsPets = await response.json();
+        todosOsPets = await api('/api/pets');
+        fillRegions(document.getElementById('filter-region'),todosOsPets);
         await renderizarMapa();
       } catch (error) {
-        console.error("Erro ao carregar mapa:", error);
+        document.getElementById("map-status").textContent = "Não foi possível carregar os alertas. Tente recarregar a página.";
         document.getElementById('loading').style.display = 'none';
       }
 

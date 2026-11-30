@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
   // Variável global para guardar todos os pets carregados
   let todosOsPets = [];
+  const {escapeHTML: esc, imageURL, normalize, dateLabel, fillRegions, api} = BPClient;
 
   // ==========================================
   // 1. RENDERIZAR OS CARDS DOS PETS
@@ -22,8 +23,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     pets.forEach(pet => {
       // Se o pet tem foto no banco, usa ela. Senão, usa o emoji.
-      const fotoHtml = pet.foto_url 
-        ? `<img src="${pet.foto_url}" alt="${pet.nome}" style="width:100%; height:100%; object-fit:cover;">` 
+      const fotoHtml = imageURL(pet.foto_url) 
+        ? `<img src="${esc(imageURL(pet.foto_url))}" alt="${esc(pet.nome)}" style="width:100%; height:100%; object-fit:cover;">` 
         : (pet.especie === 'gato' ? '🐈' : (pet.especie === 'cão' ? '🐶' : '🐾'));
 
       const recompensa = pet.recompensa > 0 ? `R$ ${Number(pet.recompensa).toFixed(2).replace('.', ',')}` : 'Sem recompensa';
@@ -34,8 +35,8 @@ document.addEventListener('DOMContentLoaded', () => {
       card.className = 'pet';
       
       // Dados invisíveis para o filtro
-      card.dataset.nome = pet.nome.toLowerCase();
-      card.dataset.raca = (pet.raca || '').toLowerCase();
+      card.dataset.nome = normalize(pet.nome);
+      card.dataset.raca = normalize(pet.raca);
       card.dataset.especie = pet.especie;
       card.dataset.status = pet.status;
       card.dataset.regiao = pet.regiao;
@@ -46,15 +47,15 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="card-tags">
             <span class="${tagClass}">${tagText}</span>
           </div>
-          <h3>${pet.nome}</h3>
-          <p class="pet-description">${pet.raca || pet.especie} ${pet.idade ? '· ' + pet.idade + ' anos' : ''}</p>
+          <h3>${esc(pet.nome)}</h3>
+          <p class="pet-description">${esc(pet.raca || pet.especie)} ${pet.idade != null ? '· ' + esc(pet.idade) + ' anos' : ''}</p>
           <p class="pet-location">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 0 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></svg> 
-            ${pet.regiao || 'Não informado'}
-            <span>Campo Grande - MS</span>
+            ${esc(pet.regiao || 'Não informado')}
+            <span>${esc(pet.cidade || 'Cidade não informada')}</span>
           </p>
           <div class="card-bottom">
-            <span>Hoje</span>
+            <span>${esc(dateLabel(pet.data_criacao || pet.created_at))}</span>
             <strong>${recompensa}</strong>
           </div>
           <div class="card-footer">
@@ -62,7 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <b>Ver alerta <span aria-hidden="true">↗</span></b>
           </div>
         </div>
-        <a class="card-link" href="detalhe.html?id=${pet.id}" aria-label="Ver detalhes de ${pet.nome}"></a>
+        <a class="card-link" href="detalhe.html?id=${encodeURIComponent(pet.id)}" aria-label="Ver detalhes de ${esc(pet.nome)}"></a>
       `;
       
       lista.appendChild(card);
@@ -73,7 +74,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // 2. LÓGICA DOS FILTROS
   // ==========================================
   function aplicarFiltros() {
-    const busca = document.getElementById('search-input')?.value.toLowerCase() || '';
+    const busca = normalize(document.getElementById('search-input')?.value);
     const tipo = document.getElementById('filter-type')?.value || 'todos';
     const regiao = document.getElementById('filter-region')?.value || 'todos';
     const especieAtiva = document.querySelector('[data-especie].on')?.dataset.especie || 'todos';
@@ -81,9 +82,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const filtrados = todosOsPets.filter(pet => {
       // Filtro de texto (nome, raça, cidade)
       const textoMatch = 
-        pet.nome.toLowerCase().includes(busca) || 
-        (pet.raca || '').toLowerCase().includes(busca) || 
-        (pet.cidade || '').toLowerCase().includes(busca);
+        normalize(pet.nome).includes(busca) || 
+        normalize(pet.raca).includes(busca) || 
+        normalize(pet.cidade).includes(busca) || normalize(pet.regiao).includes(busca) || normalize(pet.bairro).includes(busca);
       
       // Filtro de tipo (perdido/encontrado)
       const tipoMatch = tipo === 'todos' || pet.status === tipo;
@@ -107,11 +108,17 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================
   async function carregarPets() {
     try {
-      const response = await fetch('/api/pets');
-      todosOsPets = await response.json();
-      renderizarPets(todosOsPets); 
+      const data = await api('/api/pets');
+      if (!Array.isArray(data)) throw Error('Resposta inválida.');
+      todosOsPets = data;
+      fillRegions(document.getElementById('filter-region'), todosOsPets);
+      aplicarFiltros(); 
     } catch (error) {
-      console.error("Erro ao carregar pets:", error);
+      const lista = document.getElementById('results');
+      lista.replaceChildren();
+      const p = document.createElement('p'); p.textContent = 'Não foi possível carregar os alertas. Tente novamente.';
+      const button = document.createElement('button'); button.className = 'btn secondary'; button.textContent = 'Tentar novamente'; button.addEventListener('click', carregarPets);
+      lista.append(p,button); document.getElementById('result-count').textContent = 'Falha ao carregar';
     }
   }
 
@@ -125,11 +132,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-especie]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       document.querySelectorAll('[data-especie]').forEach(b => b.classList.remove('on'));
-      e.target.classList.add('on');
+      e.currentTarget.classList.add('on');
       aplicarFiltros();
     });
   });
 
+  document.querySelector('.search-bar-big button')?.addEventListener('click', aplicarFiltros);
   // Inicia a busca
   carregarPets();
 });

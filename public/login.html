@@ -71,6 +71,7 @@
     </div>
   </main>
 
+  <script src="client-utils.js"></script>
   <script>
     // --- TOAST ---
     function mostrarToast(mensagem, tipo = 'sucesso') {
@@ -81,7 +82,7 @@
         document.body.appendChild(toast);
       }
       toast.className = `toast-container show ${tipo === 'erro' ? 'error' : ''}`;
-      toast.innerHTML = `<span>${tipo === 'erro' ? '⚠️' : '✅'}</span> ${mensagem}`;
+      BPClient.toastContent(toast, mensagem, tipo === 'erro');
       setTimeout(() => toast.classList.remove('show'), 3500);
     }
 
@@ -159,7 +160,7 @@
         const data = await response.json();
 
         if (response.ok) {
-          localStorage.setItem('usuarioLogado', JSON.stringify(data));
+          try { localStorage.removeItem('usuarioLogado'); } catch {}
           mostrarToast(`Bem-vindo(a), ${data.nome}!`);
           setTimeout(() => window.location.href = 'minha-area.html', 1500);
         } else {
