@@ -138,21 +138,19 @@
     </div>
   </main>
 
-  <script src="client-utils.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     async function buscarEnderecoReal(endereco) {
       try {
         const query = encodeURIComponent(endereco);
         const url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}&limit=1`;
-        const res = await fetch(url, {signal: AbortSignal.timeout(8000)});
-        if (!res.ok) return null;
+        const res = await fetch(url, { headers: { 'User-Agent': 'BuscaPet-Faculdade/1.0' } });
         const data = await res.json();
         if (data && data.length > 0) {
           return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
         }
       } catch (e) { console.error("Erro ao buscar endereço:", e); }
-      return null;
+      return [-20.4697, -54.6201];
     }
 
     document.addEventListener('DOMContentLoaded', async () => {
@@ -161,18 +159,15 @@
       for (const div of mapas) {
         const endereco = div.dataset.endereco;
         const coords = await buscarEnderecoReal(endereco);
-        if (!coords || !coords.every(Number.isFinite) || typeof L === 'undefined') {
-          const link = document.createElement('a'); link.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(endereco); link.textContent = 'Consultar endereço no mapa'; link.target='_blank'; link.rel='noopener noreferrer'; div.append(link); continue;
-        }
 
         const mapa = L.map(div.id, {
-          zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false
+          zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false
         }).setView(coords, 16);
 
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'&copy; OpenStreetMap'}).addTo(mapa);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(mapa);
 
         const marcador = L.marker(coords).addTo(mapa);
-        const label = document.createElement('b'); label.textContent = endereco.split('-')[0]; marcador.bindPopup(label).openPopup();
+        marcador.bindPopup(`<b>${endereco.split('-')[0]}</b>`).openPopup();
 
         setTimeout(() => mapa.invalidateSize(), 300);
       }

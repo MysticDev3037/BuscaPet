@@ -1,20 +1,17 @@
 const { Pool } = require('pg');
 
+// Cria a conexão baseada na variável de ambiente (Render) ou local
 const pool = process.env.DATABASE_URL
   ? new Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DB_SSL_MODE === 'disable' ? false : { rejectUnauthorized: process.env.DB_SSL_VERIFY === 'true' },
-      max: 5,
-      connectionTimeoutMillis: 10000,
+      ssl: { rejectUnauthorized: false }
     })
   : new Pool({
-      user: process.env.DB_USER || 'postgres',
-      host: process.env.DB_HOST || 'localhost',
-      database: process.env.DB_NAME || 'buscapet_db',
-      password: process.env.DB_PASSWORD,
-      port: Number(process.env.DB_PORT || 5432),
-      connectionTimeoutMillis: 10000,
+      user: 'postgres',
+      host: 'localhost',
+      database: 'buscapet_db',
+      password: '33467065',
+      port: 5432,
     });
 
-pool.on('error', err => console.error('Erro no pool PostgreSQL:', err.code || err.name));
 module.exports = pool;

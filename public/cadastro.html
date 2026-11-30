@@ -138,7 +138,6 @@
     </div>
   </main>
 
-  <script src="client-utils.js"></script>
   <script>
     let fotoBase64 = "";
 
@@ -151,7 +150,7 @@
         document.body.appendChild(toast);
       }
       toast.className = `toast-container show ${tipo === 'erro' ? 'error' : ''}`;
-      BPClient.toastContent(toast, mensagem, tipo === 'erro');
+      toast.innerHTML = `<span>${tipo === 'erro' ? '⚠️' : '✅'}</span> ${mensagem}`;
       setTimeout(() => { toast.classList.remove('show'); }, 3500);
     }
 
@@ -203,7 +202,6 @@
       select.innerHTML = '<option value="">Nenhum</option>';
       try {
         const response = await fetch('/api/pets');
-        if (!response.ok) throw Error('Falha ao consultar alertas.');
         const pets = await response.json();
         const perdidos = pets.filter(p => p.status === 'perdido');
         perdidos.forEach(pet => {
@@ -239,7 +237,7 @@
     // --- FOTO ---
     document.getElementById('foto-input').addEventListener('change', (e) => {
       const file = e.target.files[0];
-      if (!file) { fotoBase64 = ''; document.getElementById('foto-preview').removeAttribute('src'); document.getElementById('foto-preview').classList.remove('show'); return; }
+      if (!file) return;
 
       if (file.size > 2 * 1024 * 1024) {
         mostrarToast('A foto é muito grande. Escolha uma imagem de até 2MB.', 'erro');
@@ -260,7 +258,6 @@
 
       const reader = new FileReader();
       reader.onload = (event) => {
-        if (e.target.files[0] !== file) return;
         fotoBase64 = event.target.result;
         const preview = document.getElementById('foto-preview');
         preview.src = fotoBase64;
@@ -351,13 +348,14 @@
       }
 
       // Login
-      const usuarioLogado = await BPClient.session().catch(() => null);
-      if (!usuarioLogado) {
+      const usuarioString = localStorage.getItem('usuarioLogado');
+      if (!usuarioString) {
         mostrarToast('Você precisa estar logado para publicar.', 'erro');
         setTimeout(() => window.location.href = 'login.html', 2000);
         return;
       }
 
+      const usuarioLogado = JSON.parse(usuarioString);
 
       const novoPet = {
         nome: document.getElementById('nome').value.trim(),
@@ -371,7 +369,7 @@
         status: document.getElementById('tipo-alerta').value,
         foto_url: fotoBase64,
         contato: document.getElementById('contato').value,
-        bairro: document.getElementById('regiao').value.trim()
+        usuario_id: usuarioLogado.id
       };
 
       const associado = document.getElementById('pet-associado').value;

@@ -75,15 +75,14 @@
     </div>
   </main>
 
-  <script src="client-utils.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
       const params = new URLSearchParams(window.location.search);
       const petId = params.get('id');
       const divConteudo = document.getElementById('conteudo-pet');
 
-      const {escapeHTML: esc, imageURL, species, dateLabel} = BPClient;
-      const usuario = await BPClient.session().catch(() => null);
+      const usuarioString = localStorage.getItem('usuarioLogado');
+      const usuario = usuarioString ? JSON.parse(usuarioString) : null;
 
       // --- Estado de "não encontrado" / "sem ID" ---
       function mostrarErro(titulo, mensagem) {
@@ -96,7 +95,7 @@
         `;
       }
 
-      if (!/^\d{1,15}$/.test(petId || '')) {
+      if (!petId) {
         mostrarErro('Pet não encontrado', 'Nenhum identificador foi informado na URL.');
         return;
       }
@@ -111,26 +110,25 @@
         if (usuario) {
           try {
             const resFav = await fetch(`/api/favoritos/${usuario.id}`);
-            if (!resFav.ok) throw Error('Favoritos indisponíveis');
             const lista = await resFav.json();
-            favoritado = lista.some(id => String(id) === petId);
+            favoritado = lista.includes(parseInt(petId, 10));
           } catch (e) { console.warn('Falha ao checar favorito', e); }
         }
 
         const emoji = pet.especie === 'gato' ? '🐈' : (pet.especie === 'cão' ? '🐶' : '🐾');
-        const fotoHtml = imageURL(pet.foto_url)
-          ? `<img src="${esc(imageURL(pet.foto_url))}" alt="Foto de ${esc(pet.nome)}">`
+        const fotoHtml = pet.foto_url
+          ? `<img src="${pet.foto_url}" alt="Foto de ${pet.nome}">`
           : `<span style="font-size: 120px;">${emoji}</span>`;
         const tagStatus = pet.status === 'encontrado' ? 'Pet encontrado' : 'Pet perdido';
-        const dataAtual = dateLabel(pet.data_criacao || pet.created_at);
+        const dataAtual = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
 
         // --- Botão de WhatsApp ---
         let botaoContato = '';
-        const numeroContato = String(pet.contato || '').replace(/\D/g, '');
-        if (/^(?:55)?\d{10,11}$/.test(numeroContato)) {
+        const numeroContato = pet.contato || pet.tutor_telefone;
+        if (numeroContato) {
           const numeroLimpo = numeroContato.replace(/\D/g, '');
-          const numeroWpp = numeroLimpo.length > 11 ? numeroLimpo : `55${numeroLimpo}`;
-          const msg = encodeURIComponent(`Olá! Vi o alerta do ${esc(pet.nome)} no BuscaPet e gostaria de falar com você.`);
+          const numeroWpp = `55${numeroLimpo}`;
+          const msg = encodeURIComponent(`Olá! Vi o alerta do ${pet.nome} no BuscaPet e gostaria de falar com você.`);
           botaoContato = `
             <a href="https://wa.me/${numeroWpp}?text=${msg}" target="_blank" rel="noopener" class="btn-whatsapp">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>
@@ -163,30 +161,30 @@
                 <span class="tag ${pet.status === 'encontrado' ? 'found' : ''}">${tagStatus}</span>
                 <span class="tag">Em busca</span>
               </div>
-              <h1>${esc(pet.nome)}</h1>
+              <h1>${pet.nome}</h1>
               <div class="tags">
-                <span class="tag">${species(pet.especie)}</span>
-                <span class="tag">${esc(pet.raca || 'Raça não informada')}</span>
-                ${pet.idade != null ? `<span class="tag">${esc(pet.idade)} ${pet.idade === 1 ? 'ano' : 'anos'}</span>` : ''}
+                <span class="tag">${pet.especie === 'cao' || pet.especie === 'cão' ? 'Cão' : 'Gato'}</span>
+                <span class="tag">${pet.raca || 'Raça não informada'}</span>
+                ${pet.idade ? `<span class="tag">${pet.idade} ${pet.idade === 1 ? 'ano' : 'anos'}</span>` : ''}
               </div>
               <div class="detail">
                 <div>
                   <span class="ico">📍</span>
                   <p>
                     <small>Local aproximado</small>
-                    <b>${esc(pet.regiao || 'Não informado')} · ${esc(pet.cidade || 'Cidade não informada')}</b>
+                    <b>${pet.regiao || 'Não informado'} · ${pet.cidade || 'Campo Grande - MS'}</b>
                   </p>
                 </div>
                 <div>
                   <span class="ico">📅</span>
                   <p>
-                    <small>Data de publicação</small>
+                    <small>Última vez visto</small>
                     <b>${dataAtual}</b>
                   </p>
                 </div>
               </div>
               <h2 class="section-heading">Características e informações</h2>
-              <p class="desc">${esc(pet.descricao || 'O tutor não deixou uma descrição detalhada.')}</p>
+              <p class="desc">${pet.descricao || 'O tutor não deixou uma descrição detalhada.'}</p>
               ${botaoContato}
             </div>
           </div>
@@ -207,7 +205,6 @@
               body: JSON.stringify({ usuario_id: usuario.id, pet_id: parseInt(petId, 10) })
             });
             const data = await res.json();
-            if (!res.ok) throw Error(data.erro || 'Não foi possível favoritar.');
             const btn = document.getElementById('btn-favorito');
 
             if (data.acao === 'adicionado') {
@@ -219,7 +216,7 @@
             }
           } catch (err) {
             console.error(err);
-            alert(err.message || 'Erro ao favoritar.');
+            alert('Erro ao favoritar.');
           }
         });
 
