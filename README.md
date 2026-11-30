@@ -37,3 +37,7 @@ Abra http://localhost:3000. Em hospedagem, use `DATABASE_URL` e `PORT` fornecido
 
 Os documentos originais em `docs/` descrevem etapas do protótipo local anterior. Consulte o histórico de commits para detalhes dessas versões; não confunda módulos locais antigos com as rotas Express efetivamente utilizadas.
 
+
+## Banco novo independente (Render)
+
+Configure DATABASE_URL com a URL interna do PostgreSQL exclusivo, DB_SSL_MODE=disable (somente rede privada Render), BUSCAPET_INIT_DB=true, BUSCAPET_INIT_DATABASE_NAME com o nome lógico do banco e BUSCAPET_SMOKE_TEST=true para validar as rotas no primeiro deploy. A inicialização verifica o nome do banco, cria as tabelas de forma idempotente e o smoke test faz rollback integral dos dados temporários. Não configure esses flags no banco antigo do grupo. A rota /api/health verifica a conectividade e as tabelas principais. Os testes CI usam PostgreSQL 16 descartável.

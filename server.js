@@ -68,6 +68,17 @@ function validarEmail(email) {
   return typeof email === 'string' && emailRegex.test(email) && email.length <= 254;
 }
 
+app.get('/api/health', async (req,res) => {
+  try {
+    await pool.query('SELECT 1 FROM usuarios LIMIT 1');
+    await pool.query('SELECT 1 FROM pets LIMIT 1');
+    res.json({ok:true,version:'1.0.1',database:'connected'});
+  } catch (err) {
+    console.error('Health check PostgreSQL:',err.code || err.name);
+    res.status(503).json({ok:false,database:'unavailable'});
+  }
+});
+
 // ================= PETS =================
 app.get('/api/pets', async (req, res) => {
   try {
@@ -366,7 +377,17 @@ return app;
 }
 if (require.main === module) {
   require('dotenv').config({quiet:true});
-  const port = process.env.PORT || 3000;
-  createApp(require('./db')).listen(port,()=>console.log('Servidor BuscaPet na porta '+port));
+  async function start() {
+    if (process.env.BUSCAPET_INIT_DB === 'true' && !process.env.DATABASE_URL) throw Error('DATABASE_URL não configurada.');
+    const pool = require('./db');
+    if (process.env.BUSCAPET_INIT_DB === 'true') {
+      await require('./db-init').initDatabase(pool);
+      if (process.env.BUSCAPET_SMOKE_TEST === 'true') await require('./tests/postgres-smoke.cjs').runSmoke(pool);
+    }
+    const port = process.env.PORT || 3000;
+    const http = createApp(pool).listen(port,'0.0.0.0',()=>console.log('Servidor BuscaPet na porta '+port));
+    process.once('SIGTERM',()=>http.close(()=>pool.end().then(()=>process.exit(0))));
+  }
+  start().catch(err=>{ console.error('Falha na inicialização do BuscaPet:',err.code || err.message); process.exit(1); });
 }
 module.exports = {createApp};
