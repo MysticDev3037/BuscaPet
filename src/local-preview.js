@@ -186,7 +186,11 @@ if ((import.meta.env.MODE === "presentation" || import.meta.env.VITE_BUSCAPET_LO
     catch { throw Error("O armazenamento deste navegador está cheio ou indisponível."); }
   };
   const copy = (row) => row == null ? null : structuredClone(row);
-  const currentRole = () => sessionStorage.getItem(SESSION);
+  const currentRole = () => {
+    const role = sessionStorage.getItem(SESSION), id = sessionStorage.getItem(SESSION_ID);
+    if (role && id && ![USER_ID, ADMIN_ID].includes(id) && !read().accounts.some((a) => a.id === id)) return null;
+    return role;
+  };
   const currentId = () => sessionStorage.getItem(SESSION_ID) || USER_ID;
   const getRegistered = (email) => read().accounts.find((a) => a.email === String(email || "").trim().toLowerCase()) || null;
   const findAccount = (email) => {
@@ -395,6 +399,81 @@ if ((import.meta.env.MODE === "presentation" || import.meta.env.VITE_BUSCAPET_LO
       await photoOperation("readwrite", (store) => store.delete(row.storage_path));
     return true;
   };
+  function removeAccountData(data,id){
+  const pets=new Set(data.pets.filter(r=>r.owner_id===id).map(r=>r.id));
+  const alerts=new Set(data.occurrences.filter(r=>r.owner_id===id).map(r=>r.id));
+  const sightings=new Set(data.sightings.filter(r=>r.reporter_id===id||alerts.has(r.occurrence_id)).map(r=>r.id));
+  const reports=new Set(data.reports.filter(r=>alerts.has(r.occurrence_id)).map(r=>r.id));
+  const businesses=new Set(data.businesses.filter(r=>r.owner_id===id).map(r=>r.id));
+  const oldPhotos=[...data.petPhotos,...data.occurrencePhotos];
+  data.accounts=data.accounts.filter(r=>r.id!==id);
+  data.pets=data.pets.filter(r=>!pets.has(r.id));
+  data.occurrences=data.occurrences.filter(r=>!alerts.has(r.id)).map(r=>pets.has(r.pet_id)?{...r,pet_id:null}:r);
+  data.sightings=data.sightings.filter(r=>!sightings.has(r.id));
+  data.petPhotos=data.petPhotos.filter(r=>r.uploaded_by!==id&&!pets.has(r.pet_id));
+  data.occurrencePhotos=data.occurrencePhotos.filter(r=>r.uploaded_by!==id&&!alerts.has(r.occurrence_id)&&!sightings.has(r.sighting_id));
+  data.occurrencePoints=data.occurrencePoints.filter(r=>!alerts.has(r.occurrence_id));
+  data.sightingPoints=data.sightingPoints.filter(r=>!sightings.has(r.sighting_id));
+  data.businesses=data.businesses.filter(r=>!businesses.has(r.id));
+  data.petCards=data.petCards.filter(r=>r.owner_id!==id&&!pets.has(r.pet_id));
+  data.careEvents=data.careEvents.filter(r=>r.owner_id!==id&&!pets.has(r.pet_id));
+  // Keep third-party alerts and their moderation cases. Remove the departing reporter's identity and free text.
+  data.reports=data.reports.filter(r=>!reports.has(r.id)).map(r=>r.reporter_id===id?{...r,reporter_id:null,description:"Relato removido por exclusão da conta."}:r);
+  data.adminHistory=data.adminHistory.filter(r=>!(r.kind==="user"&&r.target_id===id)&&!(r.kind==="occurrence"&&alerts.has(r.target_id))&&!(r.kind==="report"&&reports.has(r.target_id))&&!(r.kind==="business"&&businesses.has(r.target_id)));
+  const remaining=new Set([...data.petPhotos,...data.occurrencePhotos].map(r=>r.storage_path));
+  data.pendingAccountPhotoDeletes=[...new Set([...(data.pendingAccountPhotoDeletes||[]),...oldPhotos.map(r=>r.storage_path).filter(p=>typeof p==="string"&&p.startsWith("local/")&&!remaining.has(p))])];
+  return data;
+}
+  // The data removal is committed in one localStorage write. Physical blob cleanup is
+  // journaled and retried without restoring a deleted account or touching shared blobs.
+  let cleanupFlight = null;
+  async function flushAccountPhotos() {
+    if (cleanupFlight) return cleanupFlight;
+    cleanupFlight = (async () => {
+      const data = read();
+      const pending = data.pendingAccountPhotoDeletes || [];
+      if (!pending.length) return true;
+      const retained = new Set([...data.petPhotos, ...data.occurrencePhotos].map((row) => row.storage_path));
+      const paths = pending.filter((p) => !retained.has(p));
+      if (paths.length) {
+        const db = await photoDb();
+        try {
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("photos", "readwrite");
+            tx.oncomplete = resolve;
+            tx.onerror = tx.onabort = () => reject(Error("Não foi possível remover as fotos locais."));
+            const objects = tx.objectStore("photos");
+            for (const path of paths) objects.delete(path);
+          });
+        } finally { db.close(); }
+      }
+      const latest = read();
+      latest.pendingAccountPhotoDeletes = (latest.pendingAccountPhotoDeletes || []).filter((p) => !pending.includes(p));
+      write(latest);
+      return true;
+    })().catch(() => false).finally(() => { cleanupFlight = null; });
+    return cleanupFlight;
+  }
+  async function deleteOwnAccount(password, confirmation) {
+    const id = requireSession();
+    if ([USER_ID, ADMIN_ID].includes(id)) throw Error("As contas de demonstração são protegidas. Crie uma conta para testar a exclusão.");
+    if (confirmation !== "EXCLUIR") throw Error("Digite EXCLUIR para confirmar.");
+    const account = read().accounts.find((row) => row.id === id);
+    if (!account || typeof password !== "string" || !password || await derive(password, account.salt) !== account.passwordHash)
+      throw Error("Senha incorreta.");
+    // Re-read after asynchronous password verification; never delete a switched session.
+    const data = read();
+    const fresh = data.accounts.find((row) => row.id === id);
+    if (requireSession() !== id || !fresh || fresh.passwordHash !== account.passwordHash)
+      throw Error("A sessão ou a senha mudou. Entre novamente.");
+    write(removeAccountData(data, id));
+    if (sessionStorage.getItem(RESET_ID) === id) sessionStorage.removeItem(RESET_ID);
+    sessionStorage.removeItem("bp.real.returnTo");
+    window.BPDrafts?.clearUser(id);
+    await auth.signOut();
+    const photosRemoved = await flushAccountPhotos();
+    return { deleted: true, photosRemoved };
+  }
   const auth = {
     ready: Promise.resolve(),
     getSession: () => currentRole() ? { userId: currentRole() === "admin" ? ADMIN_ID : currentId() } : null,
@@ -416,6 +495,8 @@ if ((import.meta.env.MODE === "presentation" || import.meta.env.VITE_BUSCAPET_LO
     requireSession,
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     signIn: demoSignIn, signUp: demoSignUp,
+    deleteOwnAccount,
+    canDeleteOwnAccount: () => Boolean(currentRole() && ![USER_ID, ADMIN_ID].includes(currentId()) && auth.getCurrentUser()?.status === "active"),
     requestPasswordReset: demoRequestPasswordReset,
     canResetPassword: () => Boolean(sessionStorage.getItem(RESET_ID)),
     updatePassword: demoUpdatePassword,
@@ -757,6 +838,7 @@ if ((import.meta.env.MODE === "presentation" || import.meta.env.VITE_BUSCAPET_LO
     },
   };
   window.BPAuth = auth;
+  void flushAccountPhotos();
   window.BPRemoteStore = Object.freeze(store);
   window.BPLocalPreview = Object.freeze({ active: true, enter(role = "tutor") {
     if (!["tutor", "admin"].includes(role)) throw Error("Perfil inválido.");

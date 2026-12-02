@@ -1522,7 +1522,12 @@ import { drawPoster } from "./pet-poster.js";
   }
   function account() {
     renderAccount();
-    if (localPreview) return;
+    if (localPreview) {
+      if (A.canDeleteOwnAccount?.()) {
+        document.querySelector("#real-screen .account-details")?.insertAdjacentHTML("afterend", `<section class="support-directory" aria-labelledby="delete-account-title"><h2 id="delete-account-title">Excluir minha conta</h2><p>Esta ação é permanente. Seus animais, alertas, fotos, dados comerciais e outros registros pessoais neste navegador serão removidos. As contas de outras pessoas serão preservadas.</p><details><summary class="btn danger">Excluir conta</summary><form class="form form-page" id="real-delete-account-form"><label>Senha atual<input class="control" name="password" type="password" autocomplete="current-password" required></label><label>Digite EXCLUIR para confirmar<input class="control" name="confirmation" autocomplete="off" spellcheck="false" pattern="EXCLUIR" required></label><p class="form-error" role="alert"></p><div class="actions"><button class="btn danger" type="submit">Excluir permanentemente</button><button class="btn secondary" type="button" data-action="cancel-delete-account">Cancelar</button></div></form></details></section>`);
+      }
+      return;
+    }
     const current = user();
     document.querySelector("#real-screen .account-details")?.insertAdjacentHTML("afterend", `<form class="form" id="real-account-form"><label>Nome de exibição<input class="control" name="full_name" value="${esc(current.name)}" minlength="2" maxlength="80" required></label><p class="form-error" role="alert"></p><button class="btn secondary" type="submit">Salvar nome</button></form>`);
   }
@@ -1771,7 +1776,12 @@ import { drawPoster } from "./pet-poster.js";
     event.preventDefault();
     if (!form.reportValidity()) return;
     await busy(form, async () => {
-      if (form.id === "real-account-form") {
+      if (form.id === "real-delete-account-form" && localPreview) {
+        const result = await A.deleteOwnAccount(String(new FormData(form).get("password") || ""), formValue(form, "confirmation"));
+        notice = result.photosRemoved ? "Sua conta foi excluída." : "Sua conta foi excluída. A limpeza das fotos locais será tentada novamente ao abrir o BuscaPet.";
+        navigate("#login");
+        void render();
+      } else if (form.id === "real-account-form") {
         await D.updateProfile({ full_name: formValue(form, "full_name") });
         await A.refresh();
         message("Dados da conta atualizados.");
@@ -2093,6 +2103,11 @@ import { drawPoster } from "./pet-poster.js";
         message("");
         notice = "Sessão encerrada.";
         void render();
+      } else if (action === "cancel-delete-account" && localPreview) {
+        const form = target.closest("form");
+        form?.reset();
+        const details = form?.closest("details");
+        if (details) { details.open = false; details.querySelector("summary")?.focus(); }
       } else if (action === "clear-local-preview" && localPreview) {
         confirmDialog("Apagar dados locais?", "Animais, alertas, avistamentos, denúncias, decisões administrativas, fotos e rascunhos locais serão excluídos deste navegador. Esta ação não pode ser desfeita.", "confirm-clear-local-preview", "local");
       } else if (action === "confirm-clear-local-preview" && localPreview) {
